@@ -15,6 +15,7 @@ button:hover{background:#3d3d55}
 #show{position:fixed;inset:0;background:#000;overflow:hidden}
 #stagebox{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
 #stage{position:relative;container-type:inline-size;overflow:hidden;background:#fff;color:#000}
+#stage [data-id]{transition:opacity .5s}
 .cur{position:absolute;top:0;bottom:0;width:50.5%;z-index:20;transition:transform 1.2s ease;background:repeating-linear-gradient(90deg,#8b0000 0 26px,#a60f1d 26px 52px)}
 #curL{left:0;transform:translateX(-101%)}#curR{right:0;transform:translateX(101%)}
 .closed #curL,.closed #curR{transform:none}
@@ -102,6 +103,7 @@ async function loadPptx(file){
     let h=`<div style="position:absolute;inset:0;background:${bgc?'#'+bgc.getAttribute('val'):'#fff'}">`;
     for(const sh of sd.getElementsByTagName('*')){
       const n=sh.nodeName;if(n!='p:sp'&&n!='p:pic')continue;
+      const cid=sh.getElementsByTagName('p:cNvPr')[0]?.getAttribute('id');
       const ph=sh.getElementsByTagName('p:ph')[0],ty=ph?ph.getAttribute('type')||'':'',isT=/title/i.test(ty);
       const xf=sh.getElementsByTagName('a:xfrm')[0];let x,y,w,hh;
       if(xf){const o=xf.getElementsByTagName('a:off')[0],e=xf.getElementsByTagName('a:ext')[0];
@@ -112,7 +114,7 @@ async function loadPptx(file){
         const b=sh.getElementsByTagName('a:blip')[0],t=b&&rels[b.getAttribute('r:embed')];if(!t)continue;
         const mp='ppt/'+t.replace('../',''),f=z.file(mp);if(!f)continue;
         const ext=mp.split('.').pop().toLowerCase(),mime={jpg:'jpeg',jpeg:'jpeg',svg:'svg+xml'}[ext]||ext;
-        h+=`<img style="${st}object-fit:contain" src="data:image/${mime};base64,${await f.async('base64')}">`;continue}
+        h+=`<img data-id="${cid}" style="${st}object-fit:contain" src="data:image/${mime};base64,${await f.async('base64')}">`;continue}
       const sp=sh.getElementsByTagName('p:spPr')[0],fill=sp&&[...sp.children].find(c=>c.nodeName=='a:solidFill'),fc=fill&&fill.getElementsByTagName('a:srgbClr')[0];
       if(fc)st+=`background:#${fc.getAttribute('val')};`;
       let tx='';
@@ -124,14 +126,37 @@ async function loadPptx(file){
           r+=`<span style="font-size:${s/100*12700/W*100}cqw;${rp&&rp.getAttribute('b')=='1'?'font-weight:bold;':''}${c?'color:#'+c.getAttribute('val'):''}">${esc(run.getElementsByTagName('a:t')[0]?.textContent||'')}</span>`}
         tx+=`<div style="${al?'text-align:'+al:''}">${r||'&nbsp;'}</div>`}
       if(!tx.includes('<span')&&!fc)continue;
-      h+=`<div dir="auto" style="${st}padding:.6cqw;">${tx}</div>`}
-    out.push(h+'</div>')}
+      h+=`<div data-id="${cid}" dir="auto" style="${st}padding:.6cqw;">${tx}</div>`}
+    /* click-animations: every top-level <p:par> of the main sequence = one click */
+    const steps=[],ms=[...sd.getElementsByTagName('p:cTn')].find(c=>c.getAttribute('nodeType')=='mainSeq');
+    const lst=ms&&[...ms.children].find(c=>c.nodeName=='p:childTnLst');
+    if(lst)for(const par of lst.children){const it=[];
+      for(const c of par.getElementsByTagName('p:cTn')){const pc=c.getAttribute('presetClass');if(!pc)continue;
+        for(const t of c.getElementsByTagName('p:spTgt'))it.push({id:t.getAttribute('spid'),x:pc=='exit'})}
+      if(it.length)steps.push(it)}
+    out.push({h:h+'</div>',steps})}
   return out}
 
 /* ---------- Presentation ---------- */
 function fit(){const s=Math.min(innerWidth/W,innerHeight/H),st=$('#stage');st.style.width=W*s+'px';st.style.height=H*s+'px'}
 addEventListener('resize',fit);
-function go(i){cur=Math.max(0,Math.min(slides.length-1,i));$('#stage').innerHTML=slides[cur];$('#cnt').textContent=(cur+1)+' / '+slides.length;bc()}
+let st=0;
+const el=id=>$('#stage [data-id="'+id+'"]');
+function apply(k){for(const a of slides[cur].steps[k]){const e=el(a.id);if(e)e.style.opacity=a.x?0:1}}
+function go(i,k=0){
+  cur=Math.max(0,Math.min(slides.length-1,i));const s=slides[cur];st=0;
+  $('#stage').innerHTML=s.h;
+  /* shapes that appear on click start hidden */
+  const seen=new Set();
+  s.steps.forEach(S=>S.forEach(a=>{if(!a.x&&!seen.has(a.id)){seen.add(a.id);const e=el(a.id);if(e)e.style.opacity=0}}));
+  while(st<Math.min(k,s.steps.length))apply(st++);
+  $('#cnt').textContent=(cur+1)+' / '+slides.length+(s.steps.length?` · ✨ ${st}/${s.steps.length}`:'');bc()}
+function nxt(){const s=slides[cur];
+  if(st<s.steps.length){apply(st++);$('#cnt').textContent=(cur+1)+' / '+slides.length+` · ✨ ${st}/${s.steps.length}`;bc()}
+  else if(cur<slides.length-1)go(cur+1)}
+function prv(){
+  if(st>0)go(cur,st-1);
+  else if(cur>0)go(cur-1,slides[cur-1].steps.length)}
 function emoji(e){const s=document.createElement('span');s.className='fl';s.textContent=e;s.style.left=(5+Math.random()*85)+'%';$('#show').appendChild(s);setTimeout(()=>s.remove(),3000)}
 function curtain(){$('#show').classList.toggle('closed')}
 function beep(){try{const a=new AudioContext(),o=a.createOscillator();o.connect(a.destination);o.frequency.value=880;o.start();setTimeout(()=>o.stop(),900)}catch(e){}}
@@ -144,7 +169,7 @@ function timer(min){
     if(!l){clearInterval(tInt);t.className='end';beep()}bc()};
   tick();tInt=setInterval(tick,250)}
 function act(d){
-  if(d.t=='next')go(cur+1);else if(d.t=='prev')go(cur-1);
+  if(d.t=='next')nxt();else if(d.t=='prev')prv();
   else if(d.t=='emoji')emoji(d.v);else if(d.t=='curtain')curtain();else if(d.t=='timer')timer(+d.v)}
 function bc(){const m={i:cur,n:slides.length,tl:tEnd?Math.max(0,tEnd-Date.now()):0};conns.forEach(c=>c.open&&c.send(m))}
 function wake(){$('#bar').classList.remove('idle');clearTimeout(idleT);idleT=setTimeout(()=>$('#bar').classList.add('idle'),3500)}
@@ -156,7 +181,7 @@ function startShow(){
   peer=new Peer();
   peer.on('open',id=>hostId=id);
   peer.on('connection',c=>{conns.push(c);c.on('open',()=>{$('#qst').textContent='✅ הטלפון מחובר!';bc()});c.on('data',act);c.on('close',()=>conns=conns.filter(x=>x!=c))})}
-$('#prev').onclick=()=>go(cur-1);$('#next').onclick=()=>go(cur+1);
+$('#prev').onclick=prv;$('#next').onclick=nxt;$('#stage').onclick=nxt;
 $('#cbtn').onclick=curtain;
 $('#tbtn').onclick=()=>timer(tEnd&&Date.now()<tEnd?0:+$('#tmin').value);
 $('#fbtn').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('#show').requestFullscreen();
@@ -168,7 +193,7 @@ $('#pbtn').onclick=()=>{
 $('#qclose').onclick=()=>$('#qr').hidden=true;
 addEventListener('mousemove',wake);
 addEventListener('keydown',e=>{if($('#show').hidden)return;
-  if(['ArrowLeft','PageDown',' '].includes(e.key))go(cur+1);if(['ArrowRight','PageUp'].includes(e.key))go(cur-1)});
+  if(['ArrowLeft','PageDown',' ','Enter'].includes(e.key))nxt();if(['ArrowRight','PageUp','Backspace'].includes(e.key))prv()});
 
 /* ---------- Upload ---------- */
 async function handle(f){
